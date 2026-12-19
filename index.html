@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Eye Gaze Control Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #050811; color: #f8fafc;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      user-select: none;
+    }
+    #video { display: none; }
+    #stage {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: block; touch-action: none;
+    }
+
+    .hud-top {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 25;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      pointer-events: none;
+    }
+    .pill {
+      background: rgba(8, 13, 26, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(12px);
+      padding: 7px 13px; border-radius: 999px;
+      font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+    }
+
+    /* Eye-Selectable Tiles */
+    .tile-grid {
+      position: fixed; inset: 74px 20px 92px; z-index: 15;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
+      pointer-events: none;
+    }
+    .eye-tile {
+      position: relative; border-radius: 22px;
+      background: rgba(10, 16, 32, 0.56);
+      border: 1.5px solid rgba(125, 211, 252, 0.25);
+      backdrop-filter: blur(8px);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 6px; transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+      overflow: hidden;
+    }
+    .eye-tile.gazed {
+      transform: scale(1.03);
+      border-color: #38bdf8;
+      background: rgba(14, 165, 233, 0.22);
+      box-shadow: 0 0 32px rgba(56, 189, 248, 0.32);
+    }
+    .eye-tile.triggered {
+      border-color: #34d399;
+      background: rgba(16, 185, 129, 0.32);
+    }
+    .tile-title { font-size: 16px; font-weight: 900; letter-spacing: 0.08em; }
+    .tile-sub { font-size: 11px; color: #bae6fd; opacity: 0.88; }
+    .dwell-bar {
+      position: absolute; left: 0; bottom: 0; height: 4px; width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #34d399);
+      transition: width 0.05s linear;
+    }
+
+    /* Gaze Reticle */
+    .gaze-cursor {
+      position: fixed; left: 50%; top: 50%; z-index: 35;
+      width: 44px; height: 44px; border-radius: 999px;
+      border: 2px solid #38bdf8;
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.85);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .gaze-cursor::after {
+      content: ""; position: absolute; left: 50%; top: 50%;
+      width: 7px; height: 7px; border-radius: 999px;
+      background: #ffffff; transform: translate(-50%, -50%);
+    }
+
+    .dock {
+      position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+      background: rgba(8, 13, 26, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(14px);
+      padding: 8px 14px; border-radius: 999px;
+    }
+    button {
+      background: rgba(255, 255, 255, 0.09); color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 8px 14px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 800; cursor: pointer;
+    }
+    button.primary { background: linear-gradient(135deg, #38bdf8, #22d3ee); color: #050811; border: none; font-weight: 900; }
+    button.stop { background: #ef4444; color: #fff; border: none; }
+    button.active { background: #34d399; color: #050811; border: none; }
+
+    @media (max-width: 720px) {
+      .tile-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; inset: 66px 12px 110px; }
+      .tile-title { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="stage"></canvas>
+
+  <div class="hud-top">
+    <div class="pill" id="statusPill">EYE-GAZE: STANDBY</div>
+    <div class="pill" id="actionPill">LAST: NONE</div>
+  </div>
+
+  <div class="tile-grid" id="tileGrid">
+    <div class="eye-tile" data-cmd="PULSE"><div class="tile-title">PULSE</div><div class="tile-sub">Shockwave</div><div class="dwell-bar"></div></div>
+    <div class="eye-tile" data-cmd="SCAN"><div class="tile-title">SCAN</div><div class="tile-sub">Radar Grid</div><div class="dwell-bar"></div></div>
+    <div class="eye-tile" data-cmd="FOCUS"><div class="tile-title">FOCUS</div><div class="tile-sub">Reticle Lock</div><div class="dwell-bar"></div></div>
+    <div class="eye-tile" data-cmd="AURORA"><div class="tile-title">AURORA</div><div class="tile-sub">Color Shift</div><div class="dwell-bar"></div></div>
+    <div class="eye-tile" data-cmd="BURST"><div class="tile-title">BURST</div><div class="tile-sub">Particle Ring</div><div class="dwell-bar"></div></div>
+    <div class="eye-tile" data-cmd="CLEAR"><div class="tile-title">CLEAR</div><div class="tile-sub">Reset FX</div><div class="dwell-bar"></div></div>
+  </div>
+
+  <div class="gaze-cursor" id="gazeCursor"></div>
+
+  <div class="dock">
+    <button class="primary" id="btnCam">START CAM</button>
+    <button id="btnBlink" class="active">BLINK: ON</button>
+    <button id="btnCal">CALIBRATE</button>
+    <button id="btnSnap">SNAP</button>
+  </div>
+
+  <script type="module">
+    const video = document.getElementById('video');
+    const stage = document.getElementById('stage');
+    const ctx = stage.getContext('2d', { alpha: false });
+    const gazeCursor = document.getElementById('gazeCursor');
+    const statusPill = document.getElementById('statusPill');
+    const actionPill = document.getElementById('actionPill');
+    const btnCam = document.getElementById('btnCam');
+    const btnBlink = document.getElementById('btnBlink');
+    const btnCal = document.getElementById('btnCal');
+    const btnSnap = document.getElementById('btnSnap');
+    const tiles = [...document.querySelectorAll('.eye-tile')];
+
+    let stream = null;
+    let running = false;
+    let faceLandmarker = null;
+    let aiReady = false;
+    let lastDetectAt = 0;
+
+    let blinkTriggerEnabled = true;
+    let blinkCooldown = 0;
+    let gazeX = innerWidth * 0.5;
+    let gazeY = innerHeight * 0.5;
+    let centerBiasX = 0;
+    let centerBiasY = 0;
+    let lastIrisX = 0.5;
+    let lastIrisY = 0.5;
+
+    let hoveredTile = null;
+    let dwellMs = 0;
+    let lastTick = performance.now();
+    let paletteIndex = 0;
+    const PALETTES = [
+      ['#38bdf8', '#22d3ee', '#0284c7'],
+      ['#f472b6', '#fb7185', '#c026d3'],
+      ['#34d399', '#a3e635', '#059669'],
+      ['#fbbf24', '#fb923c', '#ea580c']
+    ];
+
+    const waves = [];
+    const particles = Array.from({ length: 120 }, () => ({
+      x: Math.random(), y: Math.random(),
+      vx: (Math.random() - 0.5) * 0.002,
+      vy: (Math.random() - 0.5) * 0.002,
+      r: 1 + Math.random() * 2.2
+    }));
+
+    function resize() {
+      const dpr = Math.min(devicePixelRatio || 1, 1.75);
+      stage.width = Math.floor(innerWidth * dpr);
+      stage.height = Math.floor(innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    addEventListener('resize', resize);
+    resize();
+
+    // Pointer fallback so eye-reticle can also be tested without camera
+    addEventListener('pointermove', (e) => {
+      if (!aiReady) {
+        gazeX = e.clientX;
+        gazeY = e.clientY;
+      }
+    });
+
+    function triggerCommand(cmd) {
+      actionPill.textContent = `LAST: ${cmd}`;
+      const cx = gazeX, cy = gazeY;
+      if (cmd === 'PULSE') waves.push({ x: cx, y: cy, r: 12, maxR: Math.max(innerWidth, innerHeight) * 0.55, alpha: 1 });
+      else if (cmd === 'BURST') {
+        for (let i = 0; i < 6; i++) waves.push({ x: cx, y: cy, r: 10 + i * 16, maxR: 280 + i * 45, alpha: 0.9 });
+      } else if (cmd === 'AURORA') {
+        paletteIndex = (paletteIndex + 1) % PALETTES.length;
+        waves.push({ x: innerWidth * 0.5, y: innerHeight * 0.5, r: 20, maxR: 700, alpha: 0.85 });
+      } else if (cmd === 'SCAN') {
+        waves.push({ x: innerWidth * 0.5, y: innerHeight * 0.5, r: 30, maxR: 600, alpha: 0.7 });
+      } else if (cmd === 'FOCUS') {
+        waves.push({ x: cx, y: cy, r: 90, maxR: 12, alpha: 1 });
+      } else if (cmd === 'CLEAR') {
+        waves.length = 0;
+      }
+
+      const tile = tiles.find((t) => t.dataset.cmd === cmd);
+      if (tile) {
+        tile.classList.add('triggered');
+        setTimeout(() => tile.classList.remove('triggered'), 360);
+      }
+    }
+
+    async function loadFaceModelSafe() {
+      try {
+        statusPill.textContent = 'EYE-AI: LOADING...';
+        const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+        const resolver = await vision.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+        );
+        faceLandmarker = await vision.FaceLandmarker.createFromOptions(resolver, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+            delegate: 'GPU'
+          },
+          runningMode: 'VIDEO',
+          numFaces: 1
+        });
+        aiReady = true;
+        statusPill.textContent = 'EYE-GAZE: LIVE';
+      } catch {
+        aiReady = false;
+        statusPill.textContent = 'CAM LIVE · POINTER GAZE';
+      }
+    }
+
+    btnCam.addEventListener('click', async () => {
+      if (running) {
+        stream?.getTracks().forEach((t) => t.stop());
+        stream = null; running = false; aiReady = false;
+        btnCam.textContent = 'START CAM';
+        btnCam.classList.remove('stop'); btnCam.classList.add('primary');
+        statusPill.textContent = 'EYE-GAZE: STANDBY';
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        running = true;
+        btnCam.textContent = 'STOP CAM';
+        btnCam.classList.remove('primary'); btnCam.classList.add('stop');
+        statusPill.textContent = 'CAM LIVE · INIT AI';
+        loadFaceModelSafe();
+      } catch {
+        statusPill.textContent = 'CAM BLOCKED · POINTER OK';
+      }
+    });
+
+    btnBlink.addEventListener('click', () => {
+      blinkTriggerEnabled = !blinkTriggerEnabled;
+      btnBlink.textContent = blinkTriggerEnabled ? 'BLINK: ON' : 'BLINK: OFF';
+      btnBlink.classList.toggle('active', blinkTriggerEnabled);
+    });
+
+    btnCal.addEventListener('click', () => {
+      centerBiasX = 0.5 - lastIrisX;
+      centerBiasY = 0.5 - lastIrisY;
+      actionPill.textContent = 'CALIBRATED';
+    });
+
+    btnSnap.addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.download = `eye-gaze-${Date.now()}.png`;
+      a.href = stage.toDataURL('image/png');
+      a.click();
+    });
+
+    function computeBlinkRatio(lm) {
+      // Left eye vertical / horizontal ratio
+      const v1 = Math.hypot(lm[159].x - lm[145].x, lm[159].y - lm[145].y);
+      const v2 = Math.hypot(lm[158].x - lm[153].x, lm[158].y - lm[153].y);
+      const h = Math.max(0.001, Math.hypot(lm[33].x - lm[133].x, lm[33].y - lm[133].y));
+      return (v1 + v2) / (2 * h);
+    }
+
+    function updateDwell(dt) {
+      let current = null;
+      for (const tile of tiles) {
+        const r = tile.getBoundingClientRect();
+        const inside = gazeX >= r.left && gazeX <= r.right && gazeY >= r.top && gazeY <= r.bottom;
+        if (inside) current = tile;
+      }
+
+      if (current !== hoveredTile) {
+        if (hoveredTile) {
+          hoveredTile.classList.remove('gazed');
+          hoveredTile.querySelector('.dwell-bar').style.width = '0%';
+        }
+        hoveredTile = current;
+        dwellMs = 0;
+      }
+
+      if (hoveredTile) {
+        hoveredTile.classList.add('gazed');
+        dwellMs += dt;
+        const pct = Math.min(100, (dwellMs / 1100) * 100);
+        hoveredTile.querySelector('.dwell-bar').style.width = `${pct}%`;
+        if (dwellMs >= 1100) {
+          triggerCommand(hoveredTile.dataset.cmd);
+          dwellMs = 0;
+        }
+      }
+    }
+
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min(60, now - lastTick);
+      lastTick = now;
+      const w = innerWidth, h = innerHeight;
+      const pal = PALETTES[paletteIndex];
+
+      if (running && video.readyState >= 2) {
+        ctx.save();
+        ctx.translate(w, 0); ctx.scale(-1, 1);
+        ctx.filter = 'contrast(1.08) saturate(1.08) brightness(0.76)';
+        ctx.drawImage(video, 0, 0, w, h);
+        ctx.restore();
+
+        if (aiReady && faceLandmarker && now - lastDetectAt > 50) {
+          lastDetectAt = now;
+          const res = faceLandmarker.detectForVideo(video, now);
+          const lm = res.faceLandmarks?.[0];
+          if (lm) {
+            const iris = lm[468] || lm[159];
+            const eyeCenterX = (lm[33].x + lm[133].x) * 0.5;
+            const eyeCenterY = (lm[159].y + lm[145].y) * 0.5;
+            const relX = (iris.x - eyeCenterX) * 7.5 + 0.5 + centerBiasX;
+            const relY = (iris.y - eyeCenterY) * 7.5 + 0.5 + centerBiasY;
+            lastIrisX = relX; lastIrisY = relY;
+
+            const tx = Math.max(24, Math.min(w - 24, (1 - relX) * w));
+            const ty = Math.max(24, Math.min(h - 24, relY * h));
+            gazeX += (tx - gazeX) * 0.25;
+            gazeY += (ty - gazeY) * 0.25;
+
+            if (blinkCooldown > 0) blinkCooldown--;
+            const ear = computeBlinkRatio(lm);
+            if (blinkTriggerEnabled && ear < 0.16 && blinkCooldown === 0 && hoveredTile) {
+              triggerCommand(hoveredTile.dataset.cmd);
+              blinkCooldown = 22;
+            }
+          }
+        }
+      } else {
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.4, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+        bg.addColorStop(0, '#0c1c36');
+        bg.addColorStop(1, '#050811');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Ambient particles
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = pal[0];
+      for (const p of particles) {
+        p.x = (p.x + p.vx + 1) % 1;
+        p.y = (p.y + p.vy + 1) % 1;
+        ctx.globalAlpha = 0.42;
+        ctx.beginPath(); ctx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Waves
+      for (let i = waves.length - 1; i >= 0; i--) {
+        const wave = waves[i];
+        wave.r += (wave.maxR - wave.r) * 0.08 + 4;
+        wave.alpha *= 0.94;
+        if (wave.alpha < 0.03) { waves.splice(i, 1); continue; }
+        ctx.globalAlpha = wave.alpha;
+        ctx.strokeStyle = pal[i % pal.length];
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(wave.x, wave.y, wave.r, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+
+      gazeCursor.style.left = `${gazeX}px`;
+      gazeCursor.style.top = `${gazeY}px`;
+      updateDwell(dt);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
